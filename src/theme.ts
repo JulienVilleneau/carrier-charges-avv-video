@@ -64,11 +64,24 @@ export const lerp = (
 
 /** Scene boundaries (global frames). */
 export const SCENES = [
-  { id: "S1", from: 0, duration: 240 },
-  { id: "S2", from: 240, duration: 510 },
-  { id: "S3", from: 750, duration: 600 },
-  { id: "S4", from: 1350, duration: 750 },
+  { id: "S1", from: 0, duration: 330 },
+  { id: "S2", from: 330, duration: 510 },
+  { id: "S3", from: 840, duration: 480 },
+  { id: "S4", from: 1320, duration: 780 },
   { id: "S5", from: 2100, duration: 600 },
 ] as const;
 
 export const TOTAL_FRAMES = 2700;
+
+/** Single place to tweak the audio mix. Frames at 30 fps. */
+export const audio = {
+  musicVolume: 0.18,
+  duckedVolume: 0.1,
+  duckRamp: 10,
+  musicFadeIn: 30,
+  musicFadeOut: 45,
+  /** Voice-over starts this many frames after its scene starts. */
+  voOffset: 10,
+  /** Real VO lengths in seconds (public/audio/vo-sN.*), used to duck only while a VO plays. */
+  voDurations: [9.84, 13.54, 13.25, 23.95, 16.11],
+};

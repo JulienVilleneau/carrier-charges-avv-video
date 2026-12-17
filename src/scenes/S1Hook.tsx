@@ -9,7 +9,7 @@ export const S1Hook: React.FC = () => {
   const frame = useCurrentFrame();
   const tagP = prog(frame, 10, 30);
   const sweep = lerp(frame, 0, 70, 1, 0);
-  const drift = lerp(frame, 0, 240, 0, -40, (t) => t);
+  const drift = lerp(frame, 0, 330, 0, -40, (t) => t);
   const lineW = lerp(frame, 40, 110, 0, 220, easeInOut);
 
   return (

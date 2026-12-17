@@ -1,159 +1,410 @@
 import React from "react";
 import { AbsoluteFill, useCurrentFrame } from "remotion";
 import { Legend } from "../components/Legend";
-import { Pill } from "../components/Pill";
+import { TalanLogo } from "../components/Logo";
 import { Title } from "../components/Title";
-import { team, type Member } from "../data/team";
-import { colors, fonts, lerp, prog, spacing } from "../theme";
+import { UserIcon } from "../components/UserIcon";
+import { team } from "../data/team";
+import { colors, easeInOut, fonts, lerp, prog, spacing } from "../theme";
 
-const STAGGER = 6;
-const LIST_START = 80;
-const BLOCK_W = 810;
+const CX = 960;
+const CY = 555;
+const R = 205; // sphere radius
+const GAP = 16;
+const CMA_W = 470;
+const STACK_GAP = 12;
 
-type Row = {
+type Item = {
   kind: "talan" | "cma";
   label: string;
-  /** Appearance order: Talan / CMA CGM alternate (T0, C0, T1, C1, ...). */
-  rank: number;
+  group?: boolean;
   onDemand?: boolean;
-  tight?: boolean;
+  height: number;
+  width?: number;
+  /** Unrotated anchor: inner edge (x, towards the sphere) and vertical centre. */
+  base: { x: number; y: number };
+  side: "L" | "R";
+  order: number;
 };
 
-const t = (m: Member, i: number, tight = false): Row => ({
-  kind: "talan",
-  label: m.role,
-  rank: i * 2,
-  onDemand: m.onDemand,
-  tight,
+const ellipseOffset = (dy: number) =>
+  262 * Math.sqrt(1 - Math.min(0.98, (dy / 440) ** 2));
+
+const layoutColumn = (heights: number[], side: "L" | "R") => {
+  const total = heights.reduce((a, b) => a + b, 0) + GAP * (heights.length - 1);
+  let top = CY - total / 2;
+  return heights.map((h) => {
+    const y = top + h / 2;
+    top += h + GAP;
+    const off = ellipseOffset(y - CY);
+    return { x: side === "L" ? CX - off : CX + off, y };
+  });
+};
+
+const talanLabels = [
+  `${team.leads.talan.name} —\n${team.leads.talan.role}`,
+  ...team.business.talan.map((m) => m.role),
+  ...team.tech.talan.map((m) => m.role),
+];
+const talanOnDemand = [
+  false,
+  ...team.business.talan.map((m) => !!m.onDemand),
+  ...team.tech.talan.map((m) => !!m.onDemand),
+];
+const cmaLabels = [
+  team.leads.cma.name,
+  ...team.business.cma,
+  ...team.tech.cma,
+];
+
+const talanH = talanLabels.map((_, i) => (i === 0 ? 84 : 56));
+const cmaH = cmaLabels.map((_, i) => (i === 0 ? 56 : 84));
+const talanPos = layoutColumn(talanH, "L");
+const cmaPos = layoutColumn(cmaH, "R");
+
+const ITEMS: Item[] = [
+  ...talanLabels.map(
+    (label, i): Item => ({
+      kind: "talan",
+      label,
+      onDemand: talanOnDemand[i],
+      height: talanH[i],
+      base: talanPos[i],
+      side: "L",
+      order: i,
+    }),
+  ),
+  ...cmaLabels.map(
+    (label, i): Item => ({
+      kind: "cma",
+      label,
+      group: i > 0,
+      height: cmaH[i],
+      width: i === 0 ? 330 : CMA_W,
+      base: cmaPos[i],
+      side: "R",
+      order: i,
+    }),
+  ),
+];
+
+// Vertical stack the CMA CGM profiles slide in on, right-aligned on the safe margin.
+const stackTotal =
+  cmaH.reduce((a, b) => a + b, 0) + STACK_GAP * (cmaH.length - 1);
+const stackY: number[] = [];
+{
+  let top = CY - stackTotal / 2;
+  cmaH.forEach((h) => {
+    stackY.push(top + h / 2);
+    top += h + STACK_GAP;
+  });
+}
+
+const STARS = Array.from({ length: 70 }, (_, i) => {
+  const a = Math.sin(i * 127.1) * 43758.5453;
+  const b = Math.sin(i * 311.7) * 12345.678;
+  return {
+    x: (a - Math.floor(a)) * 1920,
+    y: (b - Math.floor(b)) * 1080,
+    r: 1 + ((i * 7) % 3) * 0.6,
+    ph: i,
+  };
 });
-const c = (name: string, i: number): Row => ({
-  kind: "cma",
-  label: name,
-  rank: i * 2 + 1,
+
+type P = { x: number; y: number };
+const rotate = (p: P, deg: number): P => {
+  const a = (deg * Math.PI) / 180;
+  const dx = p.x - CX;
+  const dy = p.y - CY;
+  return {
+    x: CX + dx * Math.cos(a) - dy * Math.sin(a),
+    y: CY + dx * Math.sin(a) + dy * Math.cos(a),
+  };
+};
+const quad = (a: P, c: P, b: P, k: number): P => ({
+  x: (1 - k) ** 2 * a.x + 2 * (1 - k) * k * c.x + k ** 2 * b.x,
+  y: (1 - k) ** 2 * a.y + 2 * (1 - k) * k * c.y + k ** 2 * b.y,
 });
 
-const businessRows = (): Row[] => {
-  const { talan, cma } = team.business;
-  // Product Owner and Proxy PO & QA stay adjacent and visually grouped.
-  return [
-    t(talan[0], 0),
-    t(talan[1], 1, true),
-    c(cma[0], 0),
-    t(talan[2], 2),
-    c(cma[1], 1),
-    c(cma[2], 2),
-    t(talan[3], 3),
-  ];
-};
+const START_TALAN = 60;
+const STACK_IN = 220;
+const DETACH = 262;
+const FLIGHT = 42;
 
-const techRows = (): Row[] => {
-  const { talan, cma } = team.tech;
-  return [
-    t(talan[0], 0),
-    c(cma[0], 0),
-    t(talan[1], 1),
-    c(cma[1], 1),
-    t(talan[2], 2),
-    t(talan[3], 3),
-  ];
-};
-
-const Block: React.FC<{ title: string; rows: Row[] }> = ({ title, rows }) => {
-  const frame = useCurrentFrame();
-  const p = prog(frame, 56, 24);
+const Pill: React.FC<{ item: Item; style: React.CSSProperties }> = ({
+  item,
+  style,
+}) => {
+  const lines = item.label.split("\n");
   return (
-    <div style={{ width: BLOCK_W }}>
-      <div
-        style={{
-          fontFamily: fonts.sans,
-          fontSize: 38,
-          fontWeight: 600,
-          color: colors.white,
-          opacity: p,
-          transform: `translateY(${(1 - p) * 14}px)`,
-          paddingBottom: 14,
-          marginBottom: 20,
-          position: "relative",
-        }}
-      >
-        {title}
-        <div
-          style={{
-            position: "absolute",
-            left: 0,
-            bottom: 0,
-            height: 2,
-            width: `${p * 100}%`,
-            background: `linear-gradient(90deg,${colors.cyan},rgba(28,184,215,0))`,
-          }}
-        />
-      </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        {rows.map((r, i) => (
-          <Pill
-            key={i}
-            variant={r.kind}
-            label={r.label}
-            group={r.kind === "cma"}
-            dashed={r.onDemand}
-            tag={r.onDemand ? "on demand" : undefined}
-            delay={LIST_START + r.rank * STAGGER}
-            style={r.tight ? { marginTop: -8 } : undefined}
-          />
+    <div
+      style={{
+        position: "absolute",
+        boxSizing: "border-box",
+        height: item.height,
+        width: item.width,
+        display: "flex",
+        alignItems: "center",
+        gap: 16,
+        padding: "0 22px 0 14px",
+        borderRadius: item.height / 2,
+        background: "rgba(12,15,39,0.85)",
+        border: "1px solid rgba(255,255,255,0.15)",
+        color: colors.white,
+        fontFamily: fonts.mono,
+        fontSize: 26,
+        lineHeight: 1.25,
+        whiteSpace: item.kind === "talan" ? "nowrap" : "normal",
+        ...style,
+      }}
+    >
+      <UserIcon
+        size={40}
+        kind={item.kind}
+        variant={item.group ? "group" : "solo"}
+        dashed={item.onDemand}
+      />
+      <span style={{ textWrap: "balance" } as React.CSSProperties}>
+        {lines.map((l, i) => (
+          <React.Fragment key={i}>
+            {i > 0 ? <br /> : null}
+            {l}
+          </React.Fragment>
         ))}
-      </div>
+      </span>
+      {item.onDemand ? (
+        <span
+          style={{
+            fontSize: 20,
+            letterSpacing: "0.06em",
+            color: colors.lightGrey,
+            border: `1.5px solid ${colors.grey}`,
+            borderRadius: 20,
+            padding: "2px 12px",
+          }}
+        >
+          on demand
+        </span>
+      ) : null}
     </div>
   );
 };
 
 export const S3CoreTeam: React.FC = () => {
   const frame = useCurrentFrame();
-  const line = lerp(frame, 34, 60, 0, 1);
-  const { leads } = team;
+  const rot = lerp(frame, START_TALAN, 600, -3, 3, (t) => t);
+  const sphereP = prog(frame, 0, 40);
+  const ringP = prog(frame, 10, 40);
+  const pulse = frame > 360 ? Math.sin(((frame - 360) / 30) * Math.PI * 0.8) : 0;
+  const swapOut = lerp(frame, 220, 270, 0, 1);
+  const swapIn = lerp(frame, 240, 300, 0, 1);
+
+  const lines: React.ReactNode[] = [];
+  const pills: React.ReactNode[] = [];
+
+  ITEMS.forEach((it, idx) => {
+    const slot = rotate(it.base, rot);
+    const dx = slot.x - CX;
+    const dy = slot.y - CY;
+    const len = Math.hypot(dx, dy);
+    const S: P = { x: CX + (dx / len) * (R - 4), y: CY + (dy / len) * (R - 4) };
+    const isTalan = it.kind === "talan";
+    const tone = isTalan ? colors.cyan : colors.lightGrey;
+
+    let lineP: number;
+    let pillStyle: React.CSSProperties;
+    if (isTalan) {
+      const start = START_TALAN + it.order * 8;
+      lineP = prog(frame, start - 6, 20);
+      const p = prog(frame, start + 4, 20);
+      const slide = (1 - p) * 40;
+      pillStyle = {
+        right: 1920 - slot.x - slide,
+        top: slot.y - it.height / 2,
+        opacity: p,
+      };
+    } else {
+      const w = it.width ?? CMA_W;
+      const enter = prog(frame, STACK_IN + it.order * 4, 24);
+      const d0 = DETACH + it.order * 8;
+      const k = lerp(frame, d0, d0 + FLIGHT, 0, 1, easeInOut);
+      const from: P = { x: 1800 - w + (1 - enter) * 140, y: stackY[it.order] };
+      const to: P = { x: slot.x, y: slot.y };
+      const ctrl: P = {
+        x: (from.x + to.x) / 2,
+        y: from.y + (to.y - from.y) * 0.15 - 70,
+      };
+      const pos = k <= 0 ? from : quad(from, ctrl, to, k);
+      lineP = prog(frame, d0 + FLIGHT - 4, 18);
+      pillStyle = {
+        left: pos.x,
+        top: pos.y - it.height / 2,
+        opacity: enter,
+      };
+    }
+
+    const end: P = {
+      x: S.x + (slot.x - S.x) * lineP,
+      y: S.y + (slot.y - S.y) * lineP,
+    };
+    if (lineP > 0.001) {
+      const u = (frame * 0.008 + idx * 0.137) % 1;
+      lines.push(
+        <g key={`l${idx}`}>
+          <line
+            x1={S.x}
+            y1={S.y}
+            x2={end.x}
+            y2={end.y}
+            stroke={tone}
+            strokeOpacity={0.35}
+            strokeWidth={1.5}
+          />
+          {lineP > 0.98 ? (
+            <>
+              <circle cx={slot.x} cy={slot.y} r={6} fill={tone} opacity={0.9} />
+              <circle cx={slot.x} cy={slot.y} r={12} fill={tone} opacity={0.2} />
+              <circle
+                cx={S.x + (slot.x - S.x) * u}
+                cy={S.y + (slot.y - S.y) * u}
+                r={3.5}
+                fill={tone}
+                opacity={0.9}
+              />
+            </>
+          ) : null}
+        </g>,
+      );
+    }
+    pills.push(<Pill key={`p${idx}`} item={it} style={pillStyle} />);
+  });
+
   return (
     <AbsoluteFill>
-      <div style={{ position: "absolute", left: spacing.margin, top: 130, right: spacing.margin }}>
-        <Title mono delay={0} size={26} weight={500} color={colors.cyan}>
-          CORE TEAM
-        </Title>
-        <div style={{ height: 10 }} />
-        <Title delay={8} size={76} weight={700}>
-          One core team
-        </Title>
-
-        <div style={{ display: "flex", alignItems: "center", marginTop: 30 }}>
-          <Pill
-            variant="talan"
-            label={`${leads.talan.name} — ${leads.talan.role}`}
-            delay={20}
-            size={30}
-            iconSize={60}
+      <svg width="1920" height="1080" style={{ position: "absolute", inset: 0 }}>
+        {STARS.map((s, i) => (
+          <circle
+            key={i}
+            cx={s.x}
+            cy={s.y}
+            r={s.r}
+            fill={colors.lightGrey}
+            opacity={0.12 + 0.25 * (0.5 + 0.5 * Math.sin((frame / 30) * 0.8 + s.ph))}
           />
-          <div
-            style={{
-              flex: 1,
-              margin: "0 28px",
-              display: "flex",
-              alignItems: "center",
-              opacity: line,
-            }}
-          >
-            <svg width="100%" height="24" viewBox="0 0 300 24" preserveAspectRatio="none">
-              <line x1="22" y1="12" x2={22 + 256 * line} y2="12" stroke={colors.cyan} strokeWidth="3" />
-              <path d="M22 12 L34 4 M22 12 L34 20" stroke={colors.cyan} strokeWidth="3" fill="none" strokeLinecap="round" />
-              <path d="M278 12 L266 4 M278 12 L266 20" stroke={colors.cyan} strokeWidth="3" fill="none" strokeLinecap="round" />
-            </svg>
-          </div>
-          <Pill variant="cma" label={leads.cma.name} delay={30} size={30} iconSize={60} />
-        </div>
+        ))}
+        <g opacity={ringP}>
+          <circle
+            cx={CX}
+            cy={CY}
+            r={232}
+            fill="none"
+            stroke={colors.cyan}
+            strokeOpacity={0.5}
+            strokeWidth={1.5}
+            strokeDasharray="5 12"
+            transform={`rotate(${frame * 0.18} ${CX} ${CY})`}
+          />
+          <circle
+            cx={CX}
+            cy={CY}
+            r={254}
+            fill="none"
+            stroke={colors.cyanBright}
+            strokeOpacity={0.55}
+            strokeWidth={3}
+            strokeDasharray="190 70 90 70"
+            transform={`rotate(${-frame * 0.3} ${CX} ${CY})`}
+          />
+          <circle
+            cx={CX}
+            cy={CY}
+            r={292}
+            fill="none"
+            stroke={colors.lightGrey}
+            strokeOpacity={0.1}
+            strokeWidth={1}
+          />
+        </g>
+        {lines}
+      </svg>
 
-        <div style={{ display: "flex", gap: 60, marginTop: 34 }}>
-          <Block title="Business" rows={businessRows()} />
-          <Block title="Tech" rows={techRows()} />
+      <div
+        style={{
+          position: "absolute",
+          left: CX - R,
+          top: CY - R,
+          width: R * 2,
+          height: R * 2,
+          borderRadius: R,
+          background:
+            "radial-gradient(circle at 40% 35%, #1F5FA8 0%, #14397a 45%, #091045 100%)",
+          boxShadow: `0 0 ${90 + pulse * 25}px rgba(0,174,255,${0.32 + pulse * 0.1}), inset 0 0 60px rgba(0,174,255,0.18)`,
+          transform: `scale(${sphereP * (1 + pulse * 0.012)})`,
+          opacity: sphereP,
+        }}
+      >
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 6,
+            opacity: 1 - swapOut,
+            filter: `blur(${swapOut * 10}px)`,
+          }}
+        >
+          <TalanLogo width={110} />
+          <div style={{ height: 8 }} />
+          <div style={{ fontFamily: fonts.sans, fontWeight: 700, fontSize: 44, color: colors.white, lineHeight: 1.1 }}>
+            Agentic
+          </div>
+          <div style={{ fontFamily: fonts.sans, fontWeight: 700, fontSize: 40, color: colors.cyan, lineHeight: 1.1 }}>
+            Delivery Factory
+          </div>
+        </div>
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 6,
+            opacity: swapIn,
+            filter: `blur(${(1 - swapIn) * 10}px)`,
+          }}
+        >
+          <div style={{ fontFamily: fonts.sans, fontWeight: 700, fontSize: 42, color: colors.white, lineHeight: 1.1 }}>
+            Carrier Charges
+          </div>
+          <div style={{ fontFamily: fonts.sans, fontWeight: 700, fontSize: 56, color: colors.cyan, lineHeight: 1.1 }}>
+            Team
+          </div>
         </div>
       </div>
 
-      <div style={{ position: "absolute", left: spacing.margin, bottom: 60 }}>
+      {pills}
+
+      <div style={{ position: "absolute", left: spacing.margin, top: spacing.margin }}>
+        <Title mono delay={0} size={26} weight={500} color={colors.cyan}>
+          CORE TEAM
+        </Title>
+      </div>
+
+      <div
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          bottom: 60,
+          display: "flex",
+          justifyContent: "center",
+        }}
+      >
         <Legend delay={150} />
       </div>
     </AbsoluteFill>
